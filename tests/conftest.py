@@ -1,5 +1,5 @@
 import os, pathlib, sys
-path = os.environ.get("GGA_HARNESS") or (
+path = os.environ.get("GGA_ROOT") or (
     pathlib.Path(".harness-path").read_text().strip() if pathlib.Path(".harness-path").exists() else None
 )
 if path:
