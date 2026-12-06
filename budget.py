@@ -1,9 +1,10 @@
 """Per-decision and per-game budgets, and the record each decision leaves.
 
-The relay's deadline is DECISION_LIMIT_S (90 s by default, 900 via gateway_config.json).
-In the evaluation a decision that misses it ends the game at its best score; under
-gga.runner a skip is played and the game runs on. Both are true at once, so the abort point
-is set for the evaluation: 82 s, leaving room to serialize a fallback inside the deadline.
+The relay's deadline is config.decision_limit_s() -- GGA_DECISION_LIMIT_S if set, else the
+competition's gateway_config.json. In the evaluation a decision that misses it ends the game
+at its best score; under gga.runner a skip is played and the game runs on. Both are true at
+once, so the abort point is set for the evaluation: the limit minus a reserve, leaving room
+to serialize a fallback inside the deadline rather than after it.
 
 Nothing raises out of step(). An exhausted budget becomes the harness's own fallback action,
 carrying the reason in Action.meta -- the key scoring.caveats counts -- and a full record in
@@ -18,11 +19,8 @@ from dataclasses import dataclass
 
 from gga.protocol import fallback_action
 
-DECISION_LIMIT_S = float(os.getenv("GGA_DECISION_LIMIT_S", "90"))
-ABORT_AT_S = DECISION_LIMIT_S - max(8.0, DECISION_LIMIT_S * 0.10)
-TARGET_S = float(os.getenv("GGA_REPLY_S", "1.25"))
+from . import config
 
-STALL_RUN = 3
 LABEL_CHARS, NOTE_CHARS = 40, 120
 
 
@@ -30,12 +28,23 @@ class BudgetExhausted(Exception):
     """Raised by a cycle that overruns. safe() turns it into a fallback Action."""
 
 
+def abort_at_s(limit_s: float | None = None) -> float:
+    """Where the decision gives up: the limit less a reserve of abort_reserve_fraction,
+    floored at abort_reserve_min_s, never eating the whole limit."""
+    limit = config.decision_limit_s() if limit_s is None else float(limit_s)
+    reserve = max(config.cortex("abort_reserve_min_s"), limit * config.cortex("abort_reserve_fraction"))
+    return limit - min(limit, reserve)
+
+
 class DecisionBudget:
-    def __init__(self, cycles: int = 6, calls: int = 1, target_s: float = TARGET_S,
-                 abort_at_s: float = ABORT_AT_S):
+    def __init__(self, limit_s: float | None = None, cycles: int = 6, calls: int = 1,
+                 target_s: float | None = None):
+        limit = config.decision_limit_s() if limit_s is None else float(limit_s)
+        target = config.cortex("reply_target_s") if target_s is None else float(target_s)
+        self.limit_s = limit
         self.t0 = time.monotonic()
-        self.abort_at = self.t0 + abort_at_s
-        self.target = self.t0 + target_s
+        self.abort_at = self.t0 + abort_at_s(limit)
+        self.target = self.t0 + target
         self.cycles_left = cycles
         self.calls_left = calls
 
@@ -73,14 +82,17 @@ class DecisionBudget:
 
 
 class GameClock:
-    """New-game and stall detection, and the episode clock.
+    """New-game and stall detection, and the episode clock. Every threshold is a parameter.
 
     obs.elapsed_s restarts near 0 per game -- one Agent serves the whole run -- and is the
-    only boundary signal there is. A regression over a second is a new game. obs.frame not
-    advancing is a stall. obs.info["remaining_s"] is the episode clock.
+    only boundary signal there is. A drop over new_game_drop_s is a new game. obs.frame not
+    advancing for stall_run decisions is a stall. obs.info["remaining_s"] is the episode clock.
     """
 
-    def __init__(self):
+    def __init__(self, stall_run: int | None = None, new_game_drop_s: float | None = None):
+        self.stall_run = int(config.cortex("stall_run")) if stall_run is None else int(stall_run)
+        self.new_game_drop_s = (config.cortex("new_game_drop_s")
+                                if new_game_drop_s is None else float(new_game_drop_s))
         self.game_index = -1
         self.decisions = 0
         self.remaining_s: float | None = None
@@ -91,7 +103,8 @@ class GameClock:
     def observe(self, obs) -> bool:
         elapsed = float(getattr(obs, "elapsed_s", 0.0) or 0.0)
         frame = getattr(obs, "frame", None)
-        new_game = self._last_elapsed is None or elapsed < self._last_elapsed - 1.0
+        new_game = (self._last_elapsed is None
+                    or elapsed < self._last_elapsed - self.new_game_drop_s)
         if new_game:
             self.game_index += 1
             self.decisions = 0
@@ -109,7 +122,7 @@ class GameClock:
 
     @property
     def stalled(self) -> bool:
-        return self._still >= STALL_RUN
+        return self._still >= self.stall_run
 
     @property
     def elapsed_s(self) -> float:
