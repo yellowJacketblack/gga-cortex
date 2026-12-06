@@ -1,0 +1,6 @@
+{
+  "row_id_column": "game_id",
+  "target_column": "score",
+  "timeout_seconds": 900,
+  "files": []
+}
