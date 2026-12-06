@@ -1,2 +1,45 @@
-.harness-path
-config/gateway/applied/
+# --- Python bytecode and tooling caches ---
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- virtualenvs ---
+.venv/
+venv/
+env/
+
+# --- editors and OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# --- local secrets and overrides ---
+.env
+.env.*
+!.env.example
+
+# --- run artifacts: reports stay tracked, the bulk does not ---
+# Each runs/<stamp>_<agent>/<game>/ holds episode.json, steps.jsonl and
+# final.jpg (small, committed, law 24) beside video/*.webm (about 60 MB per
+# ten minutes) and, with --frames, frames/*.jpg. run.json and every
+# episode.json are reports too, so runs/ is never ignored whole: git does not
+# descend into an ignored directory to honour a negation.
+# .crash1/ is a crashed attempt kept beside its replay; its report stays, its
+# recording does not.
+runs/**/video/
+runs/**/frames/
+runs/**/agent.log
+runs/**/gateway.log
+runs/**/*.crash1/video/
+runs/**/*.crash1/frames/
+runs/**/*.tmp
+
+# --- a harness checkout dropped inside the tree, if one ever is ---
+harness/
